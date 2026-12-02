@@ -120,25 +120,40 @@ fn game_save_at(garage_seed: u8, modified: [u8; 8]) -> Node {
     Node::dir(entry, vec![file("icon.sys", pattern(964, 1)), file("garage", pattern(1_280_064, garage_seed))])
 }
 
-// A shared library: a PC whose card still holds the save of its last run (older than what another PC saved since) must not
-// put that save back. The save's modified time, written by the game, tells which one is newer.
+// A shared library (2026-11-25): a PC whose card still holds the save of its last run, which another PC has replaced since,
+// must not put that save back. The library's history (.backup and Active/.replaced) holds the replaced copy.
 #[test]
-fn harvest_never_puts_an_older_save_over_a_newer_one() {
+fn harvest_never_puts_back_a_save_the_library_already_replaced() {
     const NOV_20: [u8; 8] = [0, 56, 4, 4, 20, 11, 0xEA, 0x07];
     const NOV_25: [u8; 8] = [0, 46, 40, 7, 25, 11, 0xEA, 0x07];
-    let lib = Library::open(&scratch("harvest-older"), GT4).unwrap();
-    lib.harvest(&Card::build(&[game_save_at(30, NOV_25)]).unwrap().to_image()).unwrap();
+    let lib = Library::open(&scratch("harvest-stale"), GT4).unwrap();
+    let old_card = Card::build(&[game_save_at(31, NOV_20)]).unwrap().to_image();
+    lib.harvest(&old_card).unwrap();
+    // Another PC saved: its harvest replaces the old save, which goes to the history.
+    assert!(lib.harvest(&Card::build(&[game_save_at(30, NOV_25)]).unwrap().to_image()).unwrap().replaced_active);
 
-    let stale = Card::build(&[game_save_at(31, NOV_20)]).unwrap().to_image();
-    let report = lib.harvest(&stale).unwrap();
-    assert_eq!(report.kept_newer, vec![GT4_GAME_SAVE.to_string()]);
+    let report = lib.harvest(&old_card).unwrap();
+    assert_eq!(report.stale_on_card, vec![GT4_GAME_SAVE.to_string()]);
     assert!(!report.replaced_active);
     let kept = folder::import_item(&lib.active_dir().join(GT4_GAME_SAVE)).unwrap();
     assert!(gt4saves::card::same_contents(std::slice::from_ref(&kept), std::slice::from_ref(&game_save_at(30, NOV_25))));
+}
 
-    // A newer save from the card still replaces the library's.
-    const NOV_26: [u8; 8] = [0, 0, 10, 20, 26, 11, 0xEA, 0x07];
-    assert!(lib.harvest(&Card::build(&[game_save_at(32, NOV_26)]).unwrap().to_image()).unwrap().replaced_active);
+// 2026-12-01: the game writes the hour of a save in its own time zone (8 hours ahead here) without moving the date, so a
+// save made at 23:46 read "Dec 1 07:46", earlier than the "Dec 1 09:26" of the save made at 01:26 that morning. A new save
+// must replace the library's whatever its time says.
+#[test]
+fn harvest_takes_a_new_save_even_when_its_time_looks_earlier() {
+    const MORNING: [u8; 8] = [0, 48, 26, 9, 1, 12, 0xEA, 0x07];
+    const EVENING_SAME_DATE: [u8; 8] = [0, 54, 46, 7, 1, 12, 0xEA, 0x07];
+    let lib = Library::open(&scratch("harvest-clock"), GT4).unwrap();
+    lib.harvest(&Card::build(&[game_save_at(40, MORNING)]).unwrap().to_image()).unwrap();
+
+    let report = lib.harvest(&Card::build(&[game_save_at(41, EVENING_SAME_DATE)]).unwrap().to_image()).unwrap();
+    assert!(report.replaced_active);
+    assert!(report.stale_on_card.is_empty());
+    let kept = folder::import_item(&lib.active_dir().join(GT4_GAME_SAVE)).unwrap();
+    assert!(gt4saves::card::same_contents(std::slice::from_ref(&kept), std::slice::from_ref(&game_save_at(41, EVENING_SAME_DATE))));
 }
 
 // Owner, 2026-11-03: the backups had no limit (74 card images, about 600 MB, in two weeks). Only the newest of each kind

@@ -89,10 +89,11 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// The active game save was replaced; the old copy went to `<saves>/.backup`.
     pub replaced_active: bool,
-    /// Game saves left alone by a harvest because the card's copy is older than the library's (its modified time, as the
-    /// game wrote it, is earlier): with a library shared by several PCs, a card left on one PC can be older than what
-    /// another PC saved since.
-    pub kept_newer: Vec<String>,
+    /// Game saves left alone by a harvest because the card holds a copy the library already replaced (it is in
+    /// `<saves>/.backup` or `<saves>/Active/.replaced`): with a library shared by several PCs, a card left on one PC can
+    /// hold a save that another PC has superseded since. The modified time on the card cannot tell this: the game writes
+    /// the hour in its own time zone without moving the date, so a late evening save looks older than that morning's.
+    pub stale_on_card: Vec<String>,
 }
 
 /// `Save 01`, `Save 02`, ...
@@ -510,9 +511,9 @@ impl Library {
                         report.unchanged.push(name);
                         continue;
                     }
-                    // Never put an older save back over a newer one (a stale card from another PC of a shared library).
-                    if card_time_order(item.entry.modified()) < card_time_order(before.entry.modified()) {
-                        report.kept_newer.push(name);
+                    // Never put back a save the library already replaced (a stale card from another PC of a shared library).
+                    if self.history_holds(&item) {
+                        report.stale_on_card.push(name);
                         continue;
                     }
                     let backup = self.active_backup_dir();
@@ -533,6 +534,26 @@ impl Library {
             }
         }
         Ok(report)
+    }
+
+    /// True when `item` is identical to a game save the library replaced before: a copy in `<saves>/.backup/<name>-<stamp>/<name>`
+    /// or a folder in `<saves>/Active/.replaced/<name>-<stamp>`. A folder that cannot be read is not a match.
+    fn history_holds(&self, item: &Node) -> bool {
+        let name = item.name();
+        let mut candidates = Vec::new();
+        let replaced = self.active_dir().join(".replaced");
+        for (folder, inner) in [(self.active_backup_dir(), true), (replaced, false)] {
+            let Ok(entries) = fs::read_dir(&folder) else { continue };
+            for entry in entries.flatten() {
+                if !entry.file_name().to_string_lossy().starts_with(&format!("{name}-")) {
+                    continue;
+                }
+                candidates.push(if inner { entry.path().join(&name) } else { entry.path() });
+            }
+        }
+        candidates.iter().filter_map(|path| folder::import_item(path).ok()).any(|old| {
+            card::same_contents(std::slice::from_ref(&old), std::slice::from_ref(item))
+        })
     }
 
     /// Writes a card image to `path`: the previous file (if any) is copied to backups/ first,
@@ -572,12 +593,6 @@ impl Library {
         }
         Ok(deleted)
     }
-}
-
-/// A card timestamp (unused, second, minute, hour, day, month, year u16 little endian) as a value that sorts by time:
-/// year, month, day, hour, minute, second.
-fn card_time_order(time: [u8; 8]) -> (u16, u8, u8, u8, u8, u8) {
-    (u16::from_le_bytes([time[6], time[7]]), time[5], time[4], time[3], time[2], time[1])
 }
 
 /// Card images kept in `<backups>` (about 8 MB each).
