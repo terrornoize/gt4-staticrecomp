@@ -33,7 +33,7 @@ So: choose the folder on the PC that has the saves first, let it sync, then choo
   - The save's modified time on the card is **not** usable for this. The game writes the hour in its own time zone (8 hours
     ahead of the owner's) without moving the date, so a save made at 23:46 read "Dec 1 07:46", earlier than the "Dec 1
     09:26" of the save made at 01:26 that morning. A first fix compared those times and kept a whole evening's progress
-    out of the library (2026-12-01; recovered from the card backup in `games\<id>ackups`).
+    out of the library (2026-12-01; recovered from the card backup in `games\<id>\backups`).
 - **Folder not there** (OneDrive not signed in, drive missing): the launcher shows this PC's library but refuses Play, so
   the progress does not split between two places.
 - **Another PC is playing**: `in-use.json` names the PC that started the game; it is removed after the harvest. Play on
